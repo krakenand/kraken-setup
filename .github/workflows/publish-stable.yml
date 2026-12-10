@@ -13,18 +13,32 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate and publish
+      - name: Validate, build and publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version=$(jq -er '.version' release-request.json)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -Eq "^[[:space:]]*\*[[:space:]]*Version:[[:space:]]+$version([[:space:]]|$)" kraken-setup.php
+          grep -Fq "const VERSION = '$version';" kraken-setup.php
+          grep -Fq "Stable tag: $version" readme.txt
+          test -f core/bootstrap.php
+          test -f core/admin.php
+          test -f core/updater.php
+          test -f assets/admin.css
+          test -f uninstall.php
+          for file in kraken-setup.php core/*.php uninstall.php; do php -l "$file"; done
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite"
+            exit 1
+          fi
+          mkdir -p /tmp/kraken-release/kraken-setup
+          cp kraken-setup.php uninstall.php readme.txt CHANGELOG.md /tmp/kraken-release/kraken-setup/
+          cp -R core assets /tmp/kraken-release/kraken-setup/
+          (cd /tmp/kraken-release && zip -qr "$GITHUB_WORKSPACE/kraken-setup-$version.zip" kraken-setup)
           zip="kraken-setup-$version.zip"
-          expected=$(jq -er '.sha256' release-request.json)
-          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
-          echo "$expected  $zip" | sha256sum -c -
           unzip -t "$zip"
-          unzip -p "$zip" kraken-setup/kraken-setup.php | grep -E "Version:[[:space:]]+$version([[:space:]]|$)"
+          sha256sum "$zip" | tee "$zip.sha256"
           jq -er '.notes' release-request.json > /tmp/release-notes.txt
-          gh release create "v$version" "$zip" --target "$GITHUB_SHA" --title "Kraken Setup v$version" --notes-file /tmp/release-notes.txt --latest
+          gh release create "v$version" "$zip" "$zip.sha256" --target "$GITHUB_SHA" --title "Kraken Setup v$version" --notes-file /tmp/release-notes.txt --latest
