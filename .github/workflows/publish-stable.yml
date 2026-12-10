@@ -1,0 +1,30 @@
+name: Publish approved stable release
+on:
+  push:
+    branches: [main]
+    paths: ['release-request.json']
+permissions:
+  contents: write
+concurrency:
+  group: stable-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(jq -er '.version' release-request.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          zip="kraken-setup-$version.zip"
+          expected=$(jq -er '.sha256' release-request.json)
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          echo "$expected  $zip" | sha256sum -c -
+          unzip -t "$zip"
+          unzip -p "$zip" kraken-setup/kraken-setup.php | grep -E "Version:[[:space:]]+$version([[:space:]]|$)"
+          jq -er '.notes' release-request.json > /tmp/release-notes.txt
+          gh release create "v$version" "$zip" --target "$GITHUB_SHA" --title "Kraken Setup v$version" --notes-file /tmp/release-notes.txt --latest
